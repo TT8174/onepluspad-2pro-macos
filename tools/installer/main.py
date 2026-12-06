@@ -627,31 +627,10 @@ class Installer:
         self.reconnect()
         got = self.channel.run('sha256sum /dev/disk/by-partlabel/boot_a').split()[:1]
         if got != [want_sha]:
-            resume_cmd = shlex.join([
-                'python3', 'tools/install', 'resume', '--serial', self.args.serial,
-                '--bundle', str(self.bundle), '--work', str(self.work), '--erase-android',
-                *(('--next-boot', self.args.next_boot) if self.args.next_boot else ()),
-            ])
-            restore_cmd = shlex.join([
-                'python3', 'tools/install', 'restore-android', '--serial', self.args.serial,
-                '--bundle', str(self.bundle), '--backup', str(self.work / 'backup'), '--erase-android',
-            ])
-            print('WARNING boot_a readback differed from the verified image; restoring the RAM installer into '
-                  'boot_a so fastboot boot stays usable.', flush=True)
-            self.channel.reboot_bootloader()
-            need(self.fb.variable('current-slot') == 'a', 'Active slot changed')
-            self.park_boot(
-                mismatch_message='Failed to re-park the RAM installer in boot_a after readback mismatch; '
-                                 f'backups are in {self.work / "backup"}'
-            )
-            self.channel.reboot_bootloader()
-            need(self.fb.variable('current-slot') == 'a', 'Active slot changed')
-            print('NEXT The tablet is in bootloader fastboot with the verified RAM installer parked in boot_a.')
-            print('NEXT Retry flashing boot_a with:\n  ' + resume_cmd)
-            print('NEXT Or restore stock Android with:\n  ' + restore_cmd)
             raise ValueError(
-                'boot_a readback differed from the written image; the RAM installer was re-parked and verified in '
-                f'boot_a and backups are in {self.work / "backup"}. Next, run:\n  {resume_cmd}'
+                'boot_a readback differed from the written image; stopped without further writes or reboot. '
+                f'Keep the logs and backups in {self.work / "backup"} for diagnosis. '
+                'The installed boot state is unverified; original Android has not been restored.'
             )
         if self.args.next_boot:
             self.channel.run('installer-device set-next-boot ' + self.args.next_boot)

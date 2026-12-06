@@ -932,28 +932,34 @@ class Acceptance(unittest.TestCase):
             self.run_app(timed_out)
         self.assertEqual(timed_out.channel.live['boot_a'], self.installer_bytes)
 
-        # Corrupted boot_a readback re-parks the RAM installer in boot_a, verifies it, and prints resume command.
+        # A false readback mismatch must stop before any additional command, write or reboot.
         self.log = io.StringIO()
         app = self.app(apply=True, layout='macos', table=stock_table())
         app.args.work = app.work = self.root / 'readback-fail'
         orig_run = app.channel.run
         boot_checks = 0
+        commands_at_mismatch = {}
 
         def corrupt_second_boot_sha(command, **kw):
             nonlocal boot_checks
             if command == 'sha256sum /dev/disk/by-partlabel/boot_a':
                 boot_checks += 1
                 if boot_checks == 2:
+                    commands_at_mismatch['fastboot'] = list(app.fb.commands)
+                    commands_at_mismatch['serial'] = list(app.channel.commands)
                     return '0' * 64 + '  /dev/disk/by-partlabel/boot_a'
             return orig_run(command, **kw)
 
         app.channel.run = corrupt_second_boot_sha
-        with self.assertRaisesRegex(ValueError, '(?s)boot_a readback differed.*RAM installer was re-parked and verified.*resume'):
+        with self.assertRaisesRegex(ValueError, '(?s)boot_a readback differed.*stopped without further writes or reboot.*original Android has not been restored'):
             self.run_app(app)
-        self.assertEqual(app.channel.live['boot_a'], self.installer_bytes)
+        self.assertEqual(app.fb.commands, commands_at_mismatch['fastboot'])
+        self.assertEqual(app.channel.commands, commands_at_mismatch['serial'])
+        self.assertEqual(app.channel.live['boot_a'], (app.work / 'boot-target.img').read_bytes())
         self.assertEqual([c[-2] for c in app.fb.commands if 'flash' in c and c[-2] == 'boot_a'],
-                         ['boot_a', 'boot_a', 'boot_a'])
-        self.assertIn('NEXT Retry flashing boot_a with:', self.log.getvalue())
+                         ['boot_a', 'boot_a'])
+        self.assertNotIn('flash-boot:boot_a', app.state['completed'])
+        self.assertNotIn('NEXT Retry flashing boot_a with:', self.log.getvalue())
 
     def test_reset_and_resume_at_each_post_gpt_operation(self):
         # Crash at each post-GPT action boundary plus mid-verify-boot.
