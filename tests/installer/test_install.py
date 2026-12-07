@@ -681,7 +681,7 @@ class Acceptance(unittest.TestCase):
             self.assertEqual(result.part('userdata').first, table.part('userdata').first)
             self.assertEqual(result.part('userdata').guid, table.part('userdata').guid)
             self.assertEqual(result.parts[:14], table.parts[:14])
-            self.assertEqual(result.part('userdata').size, 16 * GIB)
+            self.assertEqual(result.part('userdata').size, 64 * GIB)
             for a, b in zip(result.parts, result.parts[1:]):
                 self.assertLess(a.last, b.first)
             self.assertTrue(all(p.first % ALIGN == 0 for p in result.parts[15:]))
@@ -695,6 +695,8 @@ class Acceptance(unittest.TestCase):
         linux_only = replace(table, parts=table.parts[:16] + [replace(table.part('linux_data'), last=table.last)])
         self.assertEqual(validate(linux_only), 'linux')
 
+    # Preserve the historical16GiB regression and its exact sector offsets.
+    @patch.dict(CFG, android_gib=16)
     def test_nvram_carved_from_macos_preserves_linux_sectors(self):
         parts = [Partition(p['number'], p['first'], p['last'], p['name'], p['type'], GUID)
                  for p in CFG['protected']]
@@ -784,12 +786,26 @@ class Acceptance(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unrecognized partition layout'):
             validate(swapped)
 
+    def test_android64_profile_rejects_wrong_allocation_and_old_data_payload(self):
+        stock = stock_table()
+        target = plan(stock, 'android-macos', 48 * GIB, 355277 * 1024 ** 2)
+        self.assertEqual(target.part('userdata').size, 64 * GIB)
+        self.assertEqual(validate(target), 'macos')
+        with patch.dict(CFG, android_gib=16):
+            old = plan(stock, 'android-macos', 48 * GIB, 404427 * 1024 ** 2)
+            with self.assertRaisesRegex(ValueError, 'Unrecognized macOS-only allocation'):
+                validate(target)
+        with self.assertRaisesRegex(ValueError, 'Unrecognized Android allocation'):
+            validate(old)
+        with self.assertRaisesRegex(ValueError, 'Data overlay'):
+            plan(stock, 'android-macos', 48 * GIB, 404427 * 1024 ** 2)
+
     def test_maximum_data_capacity(self):
         expected_mib = [
-            ('macos', 404427),
-            ('android-macos', 404427),
-            ('linux-macos', 177122),
-            ('android-linux-macos', 177122),
+            ('macos', 355277),
+            ('android-macos', 355277),
+            ('linux-macos', 152547),
+            ('android-linux-macos', 152547),
         ]
         raw = self.root / 'root.img'
         with raw.open('wb') as stream:
