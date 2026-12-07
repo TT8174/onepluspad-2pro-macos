@@ -13,6 +13,8 @@ The OnePlus Pad 2 Pro runs macOS directly, with touch, a pressure-sensitive styl
 
 </div>
 
+> **CN701 / Android 64 GiB field-report branch**: [procedure and recovery scope](docs/OPD2413-701-ANDROID64.en.md). This branch preserves the tested source snapshot; read the extra 701 RAM and host-adapter prerequisites.
+
 > **Preview release**: some features are still in development. Installing erases all data on the tablet; back it up first and read the [disclaimer](#disclaimer) at the end.
 
 Currently supports the 512 GB OnePlus Pad 2 Pro (OPD2413), with 12 GB or 16 GB of RAM.
