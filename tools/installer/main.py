@@ -64,24 +64,13 @@ TRIAL_BOOT_ARGS = f'piano-reset-after={TRIAL_RESET_SECONDS}'
 TRIAL_RECONNECT_SECONDS = TRIAL_RESET_SECONDS + 120
 
 
-def decode_sdam_pair(val, inv):
-    return val if (val ^ inv) == 0xFF else 0
+def sdam_guard_cleared(raw):
+    """Require the literal guard bytes written by stage0_sdam_guard_clear.
 
-
-def decode_sdam_guard(raw):
-    """Decode the 3 boot-guard pairs from an 8-byte SDAM2 snapshot: (launcher, boot_bin, macos, linux_os)."""
-    if len(raw) != STAGE0_SDAM_BYTES:
-        raise ValueError(f'Expected {STAGE0_SDAM_BYTES} SDAM2 bytes, got {len(raw)}')
-    launcher = decode_sdam_pair(raw[2], raw[3])
-    if launcher > 15:
-        launcher = 0
-    packed = decode_sdam_pair(raw[4], raw[5])
-    boot_bin = (packed >> 4) & 0x0F
-    macos = packed & 0x0F
-    linux_os = decode_sdam_pair(raw[6], raw[7])
-    if linux_os > 15:
-        linux_os = 0
-    return (launcher, boot_bin, macos, linux_os)
+    The C boot selector treats invalid pairs as absent, but a torn clear
+    (00/~old) is not positive installer health. Request bytes +0/+1 are separate.
+    """
+    return len(raw) == STAGE0_SDAM_BYTES and raw[2:] == bytes(STAGE0_SDAM_BYTES - 2)
 
 
 def digest(path):
@@ -615,7 +604,7 @@ class Installer:
             sdam = base64.b64decode(sdam_match[1]) if sdam_match and sdam_match[1] else b''
         except binascii.Error:
             sdam = b''
-        healthy = len(sdam) == STAGE0_SDAM_BYTES and decode_sdam_guard(sdam) == (0, 0, 0, 0)
+        healthy = sdam_guard_cleared(sdam)
         try:
             self.install_files([(self.file('unixnu_toml'), 'EFI/UniXNU/unixnu.toml')], esp)
             if not healthy:

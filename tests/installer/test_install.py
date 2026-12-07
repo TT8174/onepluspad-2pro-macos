@@ -197,6 +197,22 @@ def abl_target(boot):
     return 'installer' if boot.startswith(b'installer') else 'system'
 
 
+# Canonical guard clears write the value byte first, then the complement.
+# A failed second write leaves 00/~old, not a confirmed cleared pair.
+# Protocol source: boot/stage0/handoff.h, stage0_sdam_write_pair.
+FAILED_SDAM_SNAPSHOTS = {
+    'torn_launcher_clear': bytes.fromhex('000000fe00000000'),
+    'torn_packed_clear': bytes.fromhex('0000000000ee0000'),
+    'torn_linux_clear': bytes.fromhex('00000000000000fe'),
+    'invalid_pairs': bytes.fromhex('1122334455667788'),
+    'launcher_out_of_range': bytes.fromhex('000010ef00000000'),
+    'linux_out_of_range': bytes.fromhex('00000000000010ef'),
+    'encoded_zero_launcher': bytes.fromhex('000000ff00000000'),
+    'encoded_zero_packed': bytes.fromhex('0000000000ff0000'),
+    'encoded_zero_linux': bytes.fromhex('00000000000000ff'),
+}
+
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -371,6 +387,16 @@ class FakeFastboot:
                     self.channel.sdam = None
                 elif mode == 'short_sdam':
                     self.channel.sdam = bytearray(4)
+                elif mode == 'long_sdam':
+                    self.channel.sdam = bytearray(9)
+                elif mode in FAILED_SDAM_SNAPSHOTS:
+                    self.channel.sdam = bytearray(FAILED_SDAM_SNAPSHOTS[mode])
+                elif mode == 'healthy_no_pstore':
+                    self.channel.sdam = bytearray(8)
+                    self.channel.pstore_console = ''
+                elif mode == 'healthy_pending_request':
+                    self.channel.sdam = bytearray.fromhex('01fe000000000000')
+                    self.channel.pstore_console = ''
         if args == ('erase', 'boot_a'):
             self.channel.live['boot_a'] = bytes(4096)
         if 'flash' in args and args[-2] in self.channel.live:
@@ -863,8 +889,22 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(resumed.state['verified_boot_sha256'], new_sha)
         self.assertEqual(sha(resumed.channel.live['boot_a']), new_sha)
 
+    def test_canonical_cleared_guard_accepts_empty_pstore_and_pending_request(self):
+        for mode in ('healthy_no_pstore', 'healthy_pending_request'):
+            with self.subTest(mode=mode):
+                app = self.app(apply=True, layout='android-macos', table=stock_table())
+                app.args.work = app.work = self.root / f'trial-health-{mode}'
+                app.channel.trial_boot_mode = mode
+                self.run_app(app)
+                target = app.work / 'boot-target.img'
+                self.assertEqual(app.channel.live['boot_a'], target.read_bytes())
+                self.assertEqual(app.state['verified_boot_sha256'], main.digest(target))
+                self.assertIn('verify-boot:boot_a', app.state['completed'])
+                self.assertIn('flash-boot:boot_a', app.state['completed'])
+
     def test_trial_boot_failure_and_readback_mismatch_protect_boot_a(self):
-        for mode in ('early_crash', 'launcher_hang', 'xnu_hang', 'missing_sdam', 'short_sdam'):
+        for mode in ('early_crash', 'launcher_hang', 'xnu_hang', 'missing_sdam', 'short_sdam',
+                     'long_sdam', *FAILED_SDAM_SNAPSHOTS):
             with self.subTest(mode=mode):
                 app = self.app(apply=True, layout='android-macos', table=stock_table())
                 app.args.work = app.work = self.root / f'trial-fail-{mode}'
@@ -874,6 +914,9 @@ class Acceptance(unittest.TestCase):
                 # boot_a was NEVER flashed with boot-target.img; it still holds the parked RAM installer!
                 self.assertEqual(app.channel.live['boot_a'], self.installer_bytes)
                 self.assertEqual([c[-2] for c in app.fb.commands if 'flash' in c and c[-2] == 'boot_a'], ['boot_a'])
+                self.assertIsNone(app.state['verified_boot_sha256'])
+                self.assertNotIn('verify-boot:boot_a', app.state['completed'])
+                self.assertNotIn('flash-boot:boot_a', app.state['completed'])
                 self.assertIn('installer-device clear-sdam-guard', app.channel.commands)
                 self.assertEqual(app.channel.sdam, bytearray(8))
                 self.assertNotIn(main.TRIAL_BOOT_ARGS,
